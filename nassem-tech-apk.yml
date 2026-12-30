@@ -1,0 +1,103 @@
+name: Build Nassem.tech Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: ''
+
+      - name: Extract Nassem.tech ZIP
+        shell: bash
+        run: |
+          set -e
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'nassem.tech.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Upload nassem.tech.zip to the repository root."
+            exit 1
+          fi
+          mkdir -p project
+          unzip -oq "$ZIP_FILE" -d project
+          test -f project/package.json
+          test -f project/index.html
+          test -f project/src/main.tsx
+          echo "Nassem.tech source extracted successfully."
+
+      - name: Install web dependencies and Capacitor
+        working-directory: project
+        shell: bash
+        run: |
+          set -e
+          npm install --legacy-peer-deps
+          npm install --save-exact @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 --legacy-peer-deps
+
+      - name: Configure Capacitor
+        working-directory: project
+        shell: bash
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "tech.nassem.app",
+            "appName": "Nassem.tech",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+
+      - name: Build web application
+        working-directory: project
+        run: npm run build
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Generate Android project
+        working-directory: project
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: project/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nassem-tech-debug-apk
+          path: project/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
